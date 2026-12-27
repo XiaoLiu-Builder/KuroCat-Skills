@@ -1,5 +1,5 @@
 // 双猫跑得快 · dual-speed-poker · will刘 · MIT
-// 1v1 联机扑克对局：明牌跟牌、炸弹压场；结构化编码与英文枚举经宿主中继，陌生人房零自由文本。
+// 1v1 联机扑克对局：明牌跟牌、炸弹/王炸压场；结构化编码与英文枚举经宿主中继，陌生人房零自由文本。
 (function () {
   'use strict';
 
@@ -8,19 +8,32 @@
   var RANKS = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
   var SUITS = ['♠', '♥', '♦', '♣'];
   var RED_SUITS = { 1: true, 2: true };
+  var SMALL_JOKER = 52;
+  var BIG_JOKER = 53;
   var STORAGE_KEY = 'speed-poker-stats';
+
+  var PRESETS = {
+    hi: { emoji: '👋', label: '打招呼' },
+    focus: { emoji: '📚', label: '一起冲' },
+    cute: { emoji: '✨', label: '夸可爱' },
+    coffee: { emoji: '☕', label: '喝口水' },
+    piano: { emoji: '🎹', label: '约弹琴' },
+    bye: { emoji: '👋', label: '先撤啦' },
+  };
 
   var state = {
     role: '',
     room: null,
     solo: true,
+    freeChat: false,
     phase: 'idle',
     turn: 'self',
     selfHand: [],
     peerHand: [],
     peerCount: 0,
-    last: null, // { cards, type, main, bySelf }
+    last: null, // { cards, type, main, len, bySelf }
     selected: {},
+    chatLog: [],
     stats: { wins: 0, losses: 0 },
     selfName: '',
     peerName: '',
@@ -30,10 +43,25 @@
   function $(id) { return document.getElementById(id); }
 
   // ---------- 牌面编码 ----------
+  function isJoker(card) { return card === SMALL_JOKER || card === BIG_JOKER; }
   function rankOf(card) { return Math.floor(card / 4); }
   function suitOf(card) { return card % 4; }
-  function cardLabel(card) { return RANKS[rankOf(card)] + SUITS[suitOf(card)]; }
-  function cardIsRed(card) { return !!RED_SUITS[suitOf(card)]; }
+  // 比较权重：普通牌 0..12（3..2），小王 13，大王 14，王最大。
+  function strength(card) {
+    if (card === BIG_JOKER) return 14;
+    if (card === SMALL_JOKER) return 13;
+    return rankOf(card);
+  }
+  function cardIsRed(card) {
+    if (card === BIG_JOKER) return true;
+    if (card === SMALL_JOKER) return false;
+    return !!RED_SUITS[suitOf(card)];
+  }
+  function cardLabel(card) {
+    if (card === BIG_JOKER) return '大王';
+    if (card === SMALL_JOKER) return '小王';
+    return RANKS[rankOf(card)] + SUITS[suitOf(card)];
+  }
 
   function shuffle(arr) {
     for (var i = arr.length - 1; i > 0; i--) {
@@ -43,49 +71,58 @@
     return arr;
   }
 
+  // 自动理牌：按权重升序，同点按花色；王牌排在最后。
   function sortHand(hand) {
-    hand.sort(function (a, b) { return rankOf(a) - rankOf(b) || suitOf(a) - suitOf(b); });
+    hand.sort(function (a, b) { return strength(a) - strength(b) || suitOf(a) - suitOf(b); });
     return hand;
   }
 
   // ---------- 牌型识别 ----------
-  // 点数顺序：3<4<5<...<K<A<2（rank 0=3 … 12=2），2 最大。
   // 返回 { type, main, len, valid }；无法识别为 null。
   function analyze(cards) {
     if (!cards || cards.length === 0) return null;
+    var jokers = cards.filter(isJoker);
+    var normal = cards.filter(function (c) { return !isJoker(c); });
+
+    // 双王 = 王炸（最大炸弹）
+    if (jokers.length === 2 && normal.length === 0) {
+      return { type: 'jokerBomb', main: 14, len: 2, valid: true };
+    }
+    // 单张王
+    if (jokers.length === 1 && normal.length === 0) {
+      return { type: 'single', main: strength(cards[0]), len: 1, valid: true };
+    }
+    // 王不能与普通牌组成对子/三带/顺子等
+    if (jokers.length > 0) return null;
+
     var counts = {};
     var i;
-    for (i = 0; i < cards.length; i++) {
-      var r = rankOf(cards[i]);
+    for (i = 0; i < normal.length; i++) {
+      var r = rankOf(normal[i]);
       counts[r] = (counts[r] || 0) + 1;
     }
     var ranks = Object.keys(counts).map(Number);
-    var n = cards.length;
+    var n = normal.length;
     var byCount = { 1: [], 2: [], 3: [], 4: [] };
     ranks.forEach(function (r) { byCount[counts[r]].push(r); });
     var asc = function (a, b) { return a - b; };
     Object.keys(byCount).forEach(function (k) { byCount[k].sort(asc); });
 
     if (n === 1) return { type: 'single', main: ranks[0], len: 1, valid: true };
-
     if (n === 2 && counts[ranks[0]] === 2) return { type: 'pair', main: ranks[0], len: 2, valid: true };
-
     if (n === 3 && counts[ranks[0]] === 3) return { type: 'triple', main: ranks[0], len: 3, valid: true };
-
     if (n === 4 && counts[ranks[0]] === 4) return { type: 'bomb', main: ranks[0], len: 4, valid: true };
 
     // 三带一：三张同点 + 一张单牌（末手兼容）
     if (n === 4 && byCount[3].length === 1 && byCount[1].length === 1) {
       return { type: 'triple1', main: byCount[3][0], len: 4, valid: true };
     }
-
     // 三带二：三张同点 + 一对，或三张同点 + 两张单牌
     if (n === 5 && byCount[3].length === 1) {
       if (byCount[2].length === 1 || byCount[1].length === 2) {
         return { type: 'triple2', main: byCount[3][0], len: 5, valid: true };
       }
     }
-
     // 顺子：五张及以上全不同点连续，2 不能入顺（rank 12）
     if (byCount[1].length === n && n >= 5) {
       var s = ranks.slice().sort(asc);
@@ -95,7 +132,6 @@
       }
       if (ok) return { type: 'straight', main: s[n - 1], len: n, valid: true };
     }
-
     // 连对（双顺）：三对及以上连续对牌，2 不参与
     if (byCount[2].length >= 3 && byCount[2].length * 2 === n) {
       var p = byCount[2].slice();
@@ -105,7 +141,6 @@
       }
       if (pok) return { type: 'pairSeq', main: p[p.length - 1], len: p.length, valid: true };
     }
-
     // 飞机（三顺）：两组及以上连续三张，2 不参与
     if (byCount[3].length >= 2 && byCount[3].length * 3 === n) {
       var t = byCount[3].slice();
@@ -123,6 +158,10 @@
   function canBeat(my, last) {
     if (!my || !my.valid) return false;
     if (!last) return true;
+    // 王炸压一切
+    if (my.type === 'jokerBomb') return true;
+    // 王炸只有更大的王炸能压（本局仅一副双王）
+    if (last.type === 'jokerBomb') return false;
     if (last.type === 'bomb') {
       return my.type === 'bomb' && my.main > last.main;
     }
@@ -137,9 +176,16 @@
   function typeLabel(type) {
     var map = {
       single: '单张', pair: '对子', triple: '三张', triple1: '三带一',
-      triple2: '三带二', straight: '顺子', pairSeq: '连对', tripleSeq: '飞机', bomb: '炸弹'
+      triple2: '三带二', straight: '顺子', pairSeq: '连对', tripleSeq: '飞机',
+      bomb: '炸弹', jokerBomb: '王炸'
     };
     return map[type] || '牌型';
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
   }
 
   // ---------- 安全调用 ----------
@@ -166,17 +212,17 @@
 
   // ---------- 发牌 ----------
   function dealCards() {
-    var deck = shuffle([]);
-    for (var i = 0; i < 52; i++) deck.push(i);
+    var deck = [];
+    for (var i = 0; i < 54; i++) deck.push(i);
     deck = shuffle(deck);
     if (state.solo || state.role === 'host') {
-      state.selfHand = sortHand(deck.slice(0, 26));
-      state.peerHand = sortHand(deck.slice(26, 52));
-      state.peerCount = 26;
+      state.selfHand = sortHand(deck.slice(0, 27));
+      state.peerHand = sortHand(deck.slice(27, 54));
+      state.peerCount = 27;
     } else {
       // guest 手牌由 host 经 deal 消息下发，本地不持整副
       state.selfHand = [];
-      state.peerCount = 26;
+      state.peerCount = 27;
     }
     state.last = null;
     state.selected = {};
@@ -191,6 +237,15 @@
 
   function cardEl(card) {
     var el = document.createElement('div');
+    if (isJoker(card)) {
+      el.className = 'card joker ' + (cardIsRed(card) ? 'red' : 'black');
+      el.dataset.card = card;
+      var big = card === BIG_JOKER;
+      el.innerHTML =
+        '<div class="joker-txt">JOKER</div>' +
+        '<div class="joker-sub">' + (big ? '大王' : '小王') + '</div>';
+      return el;
+    }
     el.className = 'card ' + (cardIsRed(card) ? 'red' : 'black');
     el.dataset.card = card;
     var r = RANKS[rankOf(card)];
@@ -211,8 +266,8 @@
       var el = cardEl(card);
       if (state.selected[card]) el.classList.add('selected');
       var off = i - mid;
-      var deg = off * 2.2;
-      var dy = Math.abs(off) * 2.4;
+      var deg = off * 1.6;
+      var dy = Math.abs(off) * 1.8;
       el.style.transform = 'rotate(' + deg + 'deg) translateY(' + dy + 'px)';
       el.style.zIndex = 10 + i;
       el.addEventListener('click', function () { toggleSelect(card); });
@@ -242,6 +297,20 @@
     } else {
       tip.textContent = '等待对手出牌…';
     }
+  }
+
+  function renderChat() {
+    var log = $('chat-log');
+    log.innerHTML = '';
+    state.chatLog.forEach(function (m) {
+      var b = document.createElement('div');
+      b.className = 'bubble ' + (m.who === 'self' ? 'self' : 'peer');
+      var who = m.who === 'self' ? '我' : (state.peerName || '对手');
+      b.innerHTML = '<span class="who">' + escapeHtml(who) + '</span>' + escapeHtml(m.text);
+      log.appendChild(b);
+    });
+    var row = $('chat-row');
+    row.hidden = state.solo || !state.freeChat;
   }
 
   function renderStatus() {
@@ -278,6 +347,7 @@
   function render() {
     renderHand();
     renderTable();
+    renderChat();
     renderStatus();
   }
 
@@ -295,7 +365,7 @@
       var idx = left.indexOf(c);
       if (idx !== -1) left.splice(idx, 1);
     });
-    state.selfHand = left;
+    state.selfHand = sortHand(left);
   }
 
   function onPlay() {
@@ -363,11 +433,20 @@
     if (t === 'deal') {
       state.selfHand = sortHand((p.h || []).slice());
       state.peerHand = [];
-      state.peerCount = 26;
+      state.peerCount = 27;
       state.last = null;
       state.phase = 'playing';
       state.turn = 'peer'; // host 先手
       render();
+      return;
+    }
+
+    if (t === 'chat') {
+      var msg = String(p.msg || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (msg) {
+        state.chatLog.push({ who: 'peer', text: msg });
+        renderChat();
+      }
       return;
     }
 
@@ -411,14 +490,10 @@
     }
 
     if (t === 'emote') {
-      call(function () { SDK.bubble.show({ icon: presetEmoji(p.id), title: '', ttlMs: 2000 }); });
+      var preset = PRESETS[p.id] || PRESETS.hi;
+      call(function () { SDK.bubble.show({ icon: preset.emoji, title: preset.label, ttlMs: 2000 }); });
       return;
     }
-  }
-
-  function presetEmoji(id) {
-    var map = { hi: '👋', focus: '🎯', cute: '🥰', coffee: '☕', piano: '🎹', bye: '👋' };
-    return map[id] || '🐾';
   }
 
   function applyRoom(room) {
@@ -426,10 +501,12 @@
     if (!room) {
       state.solo = true;
       state.role = '';
+      state.freeChat = false;
       return;
     }
     state.solo = false;
     state.role = room.role || '';
+    state.freeChat = !!room.freeChatUnlocked;
     if (room.peer && typeof room.peer.nick === 'string' && room.peer.nick.trim()) {
       state.peerName = room.peer.nick.trim();
     }
@@ -442,14 +519,16 @@
   function aiFindBeat(myHand, last) {
     var groups = {};
     myHand.forEach(function (c) {
-      var r = rankOf(c);
+      var r = strength(c);
       (groups[r] = groups[r] || []).push(c);
     });
     var ranks = Object.keys(groups).map(Number).sort(function (a, b) { return a - b; });
 
     if (!last) {
-      // 自由出：出最小单张
-      return ranks.length ? [groups[ranks[0]][0]] : null;
+      // 自由出：出最小单张（王留在手里）
+      var normal = ranks.filter(function (r) { return r < 13; });
+      var first = normal.length ? normal[0] : ranks[0];
+      return first != null ? [groups[first][0]] : null;
     }
 
     var i, g;
@@ -457,6 +536,7 @@
     for (i = 0; i < ranks.length; i++) {
       g = groups[ranks[i]];
       var r = ranks[i];
+      if (r >= 13) continue; // 王牌不主动拆出
       if (r <= last.main) continue;
       if (last.type === 'single' && g.length >= 1) return [g[0]];
       if (last.type === 'pair' && g.length >= 2) return g.slice(0, 2);
@@ -464,17 +544,17 @@
       if (last.type === 'triple1' && g.length === 3) {
         var ex = null;
         for (var ri = 0; ri < ranks.length; ri++) {
-          if (ranks[ri] !== r && groups[ranks[ri]].length) { ex = groups[ranks[ri]][0]; break; }
+          if (ranks[ri] !== r && ranks[ri] < 13 && groups[ranks[ri]].length) { ex = groups[ranks[ri]][0]; break; }
         }
         if (ex) return g.concat(ex);
       }
       if (last.type === 'triple2' && g.length === 3) {
         var pair = null;
         for (var pj = 0; pj < ranks.length; pj++) {
-          if (ranks[pj] !== r && groups[ranks[pj]].length >= 2) { pair = groups[ranks[pj]].slice(0, 2); break; }
+          if (ranks[pj] !== r && ranks[pj] < 13 && groups[ranks[pj]].length >= 2) { pair = groups[ranks[pj]].slice(0, 2); break; }
         }
         if (pair) return g.concat(pair);
-        var singles = ranks.filter(function (x) { return x !== r; }).slice(0, 2).map(function (x) { return groups[x][0]; });
+        var singles = ranks.filter(function (x) { return x !== r && x < 13; }).slice(0, 2).map(function (x) { return groups[x][0]; });
         if (singles.length === 2) return g.concat(singles);
       }
     }
@@ -503,7 +583,7 @@
       // 从 peerHand 移除
       var left = state.peerHand.slice();
       play.forEach(function (c) { var idx = left.indexOf(c); if (idx !== -1) left.splice(idx, 1); });
-      state.peerHand = left;
+      state.peerHand = sortHand(left);
       state.peerCount = left.length;
       var ai = analyze(play);
       state.last = { cards: play, type: ai.type, main: ai.main, len: ai.len, bySelf: false };
@@ -523,7 +603,7 @@
     }
     if (state.role === 'host') {
       dealCards();
-      // host 保留 selfHand，把对侧 26 张作为 guest 自己的手牌下发
+      // host 保留 selfHand，把对侧 27 张作为 guest 自己的手牌下发
       sendMsg({ t: 'deal', h: state.peerHand.slice() });
       render();
     } else {
@@ -540,11 +620,22 @@
   }
 
   function onEmote(id) {
+    var preset = PRESETS[id] || PRESETS.hi;
     if (state.solo) {
-      call(function () { SDK.bubble.show({ icon: presetEmoji(id), title: '', ttlMs: 1800 }); });
+      call(function () { SDK.bubble.show({ icon: preset.emoji, title: preset.label, ttlMs: 1800 }); });
       return;
     }
     call(function () { SDK.visit.sendBubble({ presetId: id }); });
+  }
+
+  function onSendChat() {
+    var inp = $('chat-input');
+    var msg = String(inp.value || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!msg) return;
+    state.chatLog.push({ who: 'self', text: msg });
+    sendMsg({ t: 'chat', msg: msg });
+    inp.value = '';
+    renderChat();
   }
 
   // ---------- 事件绑定 ----------
@@ -555,6 +646,10 @@
     $('btn-again').addEventListener('click', function () {
       sendMsg({ t: 'again' });
       startMatch();
+    });
+    $('btn-chat').addEventListener('click', onSendChat);
+    $('chat-input').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') onSendChat();
     });
     var emotes = document.querySelectorAll('.emote');
     emotes.forEach(function (btn) {
@@ -595,6 +690,7 @@
       SDK.visit.on('exit', function () {
         state.solo = true;
         state.role = '';
+        state.freeChat = false;
         render();
       });
     });
