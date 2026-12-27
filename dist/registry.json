@@ -2520,8 +2520,8 @@
       },
       "sourcePath": "skills/dual-speed-poker",
       "packFile": "packs/dual-speed-poker@1.0.0.kcskill.json",
-      "packSha256": "0690437b618e389281a6a30be582fdc37d01eecf93df17ff7a2f97cd71036765",
-      "packBytes": 34846,
+      "packSha256": "31bd1b6c8a707874ee80e1feeba93ef60fd6fffe62ce81c95cfe78b9042b963a",
+      "packBytes": 36282,
       "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"64\" height=\"64\">\n  <rect x=\"0\" y=\"0\" width=\"64\" height=\"64\" rx=\"14\" fill=\"#fdeee0\"/>\n  <g transform=\"rotate(-12 26 32)\">\n    <rect x=\"12\" y=\"14\" width=\"22\" height=\"34\" rx=\"4\" fill=\"#ffffff\" stroke=\"#b9824a\" stroke-width=\"2\"/>\n    <text x=\"17\" y=\"26\" font-size=\"12\" font-weight=\"800\" fill=\"#c0392b\" font-family=\"system-ui, sans-serif\">A</text>\n    <path d=\"M23 38c-3-3.4-6-5.6-6-8.6a3 3 0 0 1 6-.6 3 3 0 0 1 6-.6c0 3-3 5.2-6 9.8z\" fill=\"#c0392b\"/>\n  </g>\n  <g transform=\"rotate(14 38 34)\">\n    <rect x=\"32\" y=\"18\" width=\"22\" height=\"34\" rx=\"4\" fill=\"#fff6ea\" stroke=\"#b9824a\" stroke-width=\"2\"/>\n    <g fill=\"#6b4a2f\">\n      <rect x=\"36\" y=\"23\" width=\"14\" height=\"2\" rx=\"1\"/>\n      <rect x=\"36\" y=\"28\" width=\"14\" height=\"2\" rx=\"1\"/>\n      <rect x=\"36\" y=\"33\" width=\"14\" height=\"2\" rx=\"1\"/>\n      <rect x=\"36\" y=\"38\" width=\"14\" height=\"2\" rx=\"1\"/>\n      <rect x=\"36\" y=\"43\" width=\"14\" height=\"2\" rx=\"1\"/>\n    </g>\n  </g>\n</svg>"
     },
     {

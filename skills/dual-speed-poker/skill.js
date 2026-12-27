@@ -189,14 +189,32 @@
     return state.selfHand.filter(function (c) { return state.selected[c]; });
   }
 
+  function cardEl(card) {
+    var el = document.createElement('div');
+    el.className = 'card ' + (cardIsRed(card) ? 'red' : 'black');
+    el.dataset.card = card;
+    var r = RANKS[rankOf(card)];
+    var s = SUITS[suitOf(card)];
+    el.innerHTML =
+      '<div class="corner tl"><span class="r">' + r + '</span><span class="s">' + s + '</span></div>' +
+      '<div class="face">' + s + '</div>' +
+      '<div class="corner br"><span class="r">' + r + '</span><span class="s">' + s + '</span></div>';
+    return el;
+  }
+
   function renderHand() {
     var box = $('self-hand');
     box.innerHTML = '';
-    state.selfHand.forEach(function (card) {
-      var el = document.createElement('div');
-      el.className = 'card' + (cardIsRed(card) ? ' red' : ' black') + (state.selected[card] ? ' selected' : '');
-      el.dataset.card = card;
-      el.innerHTML = '<span class="rank">' + RANKS[rankOf(card)] + '</span><span class="suit">' + SUITS[suitOf(card)] + '</span>';
+    var n = state.selfHand.length;
+    var mid = (n - 1) / 2;
+    state.selfHand.forEach(function (card, i) {
+      var el = cardEl(card);
+      if (state.selected[card]) el.classList.add('selected');
+      var off = i - mid;
+      var deg = off * 2.2;
+      var dy = Math.abs(off) * 2.4;
+      el.style.transform = 'rotate(' + deg + 'deg) translateY(' + dy + 'px)';
+      el.style.zIndex = 10 + i;
       el.addEventListener('click', function () { toggleSelect(card); });
       box.appendChild(el);
     });
@@ -214,10 +232,7 @@
       tag.textContent = typeLabel(state.last.type);
       box.appendChild(tag);
       state.last.cards.forEach(function (card) {
-        var el = document.createElement('div');
-        el.className = 'card' + (cardIsRed(card) ? ' red' : ' black');
-        el.innerHTML = '<span class="rank">' + RANKS[rankOf(card)] + '</span><span class="suit">' + SUITS[suitOf(card)] + '</span>';
-        box.appendChild(el);
+        box.appendChild(cardEl(card));
       });
     }
     if (state.phase === 'over') {
