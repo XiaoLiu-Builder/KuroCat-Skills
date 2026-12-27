@@ -49,43 +49,71 @@
   }
 
   // ---------- 牌型识别 ----------
-  // 返回 { type, main, valid }；无法识别为 null。
+  // 点数顺序：3<4<5<...<K<A<2（rank 0=3 … 12=2），2 最大。
+  // 返回 { type, main, len, valid }；无法识别为 null。
   function analyze(cards) {
     if (!cards || cards.length === 0) return null;
     var counts = {};
-    var i, c;
+    var i;
     for (i = 0; i < cards.length; i++) {
       var r = rankOf(cards[i]);
       counts[r] = (counts[r] || 0) + 1;
     }
     var ranks = Object.keys(counts).map(Number);
     var n = cards.length;
-    var freq = [];
-    for (var k in counts) freq.push(counts[k]);
+    var byCount = { 1: [], 2: [], 3: [], 4: [] };
+    ranks.forEach(function (r) { byCount[counts[r]].push(r); });
+    var asc = function (a, b) { return a - b; };
+    Object.keys(byCount).forEach(function (k) { byCount[k].sort(asc); });
 
-    if (n === 1) return { type: 'single', main: ranks[0], valid: true };
+    if (n === 1) return { type: 'single', main: ranks[0], len: 1, valid: true };
 
-    if (n === 2 && freq[0] === 2) return { type: 'pair', main: ranks[0], valid: true };
+    if (n === 2 && counts[ranks[0]] === 2) return { type: 'pair', main: ranks[0], len: 2, valid: true };
 
-    if (n === 3 && freq[0] === 3) return { type: 'triple', main: ranks[0], valid: true };
+    if (n === 3 && counts[ranks[0]] === 3) return { type: 'triple', main: ranks[0], len: 3, valid: true };
 
-    if (n === 4 && freq[0] === 4) return { type: 'bomb', main: ranks[0], valid: true };
+    if (n === 4 && counts[ranks[0]] === 4) return { type: 'bomb', main: ranks[0], len: 4, valid: true };
 
-    // 三带一：三张同点 + 一张单牌
-    if (n === 4 && freq.indexOf(3) !== -1 && freq.indexOf(1) !== -1) {
-      for (var r3 in counts) {
-        if (counts[r3] === 3) return { type: 'triple1', main: Number(r3), valid: true };
+    // 三带一：三张同点 + 一张单牌（末手兼容）
+    if (n === 4 && byCount[3].length === 1 && byCount[1].length === 1) {
+      return { type: 'triple1', main: byCount[3][0], len: 4, valid: true };
+    }
+
+    // 三带二：三张同点 + 一对，或三张同点 + 两张单牌
+    if (n === 5 && byCount[3].length === 1) {
+      if (byCount[2].length === 1 || byCount[1].length === 2) {
+        return { type: 'triple2', main: byCount[3][0], len: 5, valid: true };
       }
     }
 
-    // 五张顺子：五个不同点连续，不含 2（rank 12）
-    if (n === 5 && ranks.length === 5) {
-      var sorted = ranks.slice().sort(function (a, b) { return a - b; });
-      var ok = sorted[4] < 12;
-      for (i = 1; i < 5 && ok; i++) {
-        if (sorted[i] !== sorted[i - 1] + 1) ok = false;
+    // 顺子：五张及以上全不同点连续，2 不能入顺（rank 12）
+    if (byCount[1].length === n && n >= 5) {
+      var s = ranks.slice().sort(asc);
+      var ok = s[n - 1] < 12;
+      for (i = 1; i < n && ok; i++) {
+        if (s[i] !== s[i - 1] + 1) ok = false;
       }
-      if (ok) return { type: 'straight', main: sorted[4], valid: true };
+      if (ok) return { type: 'straight', main: s[n - 1], len: n, valid: true };
+    }
+
+    // 连对（双顺）：三对及以上连续对牌，2 不参与
+    if (byCount[2].length >= 3 && byCount[2].length * 2 === n) {
+      var p = byCount[2].slice();
+      var pok = p[p.length - 1] < 12;
+      for (i = 1; i < p.length && pok; i++) {
+        if (p[i] !== p[i - 1] + 1) pok = false;
+      }
+      if (pok) return { type: 'pairSeq', main: p[p.length - 1], len: p.length, valid: true };
+    }
+
+    // 飞机（三顺）：两组及以上连续三张，2 不参与
+    if (byCount[3].length >= 2 && byCount[3].length * 3 === n) {
+      var t = byCount[3].slice();
+      var tok = t[t.length - 1] < 12;
+      for (i = 1; i < t.length && tok; i++) {
+        if (t[i] !== t[i - 1] + 1) tok = false;
+      }
+      if (tok) return { type: 'tripleSeq', main: t[t.length - 1], len: t.length, valid: true };
     }
 
     return null;
@@ -99,7 +127,19 @@
       return my.type === 'bomb' && my.main > last.main;
     }
     if (my.type === 'bomb') return true;
-    return my.type === last.type && my.main > last.main;
+    if (my.type !== last.type) return false;
+    // 顺子 / 连对 / 飞机：长度（张数或组数）相同才比点数
+    if (my.len !== last.len) return false;
+    return my.main > last.main;
+  }
+
+  // 牌型中文展示名（桌面提示）
+  function typeLabel(type) {
+    var map = {
+      single: '单张', pair: '对子', triple: '三张', triple1: '三带一',
+      triple2: '三带二', straight: '顺子', pairSeq: '连对', tripleSeq: '飞机', bomb: '炸弹'
+    };
+    return map[type] || '牌型';
   }
 
   // ---------- 安全调用 ----------
@@ -169,6 +209,10 @@
       box.innerHTML = '<span class="table-hint">自由出牌 · 选择手牌后点「出牌」</span>';
     } else {
       box.innerHTML = '';
+      var tag = document.createElement('div');
+      tag.className = 'table-type';
+      tag.textContent = typeLabel(state.last.type);
+      box.appendChild(tag);
       state.last.cards.forEach(function (card) {
         var el = document.createElement('div');
         el.className = 'card' + (cardIsRed(card) ? ' red' : ' black');
@@ -248,7 +292,7 @@
       return;
     }
     removeFromSelf(cards);
-    state.last = { cards: cards.slice(), type: my.type, main: my.main, bySelf: true };
+    state.last = { cards: cards.slice(), type: my.type, main: my.main, len: my.len, bySelf: true };
     state.selected = {};
     state.turn = 'peer';
 
@@ -316,8 +360,16 @@
 
     if (t === 'play') {
       var cards = (p.c || []).slice();
+      var analyzed = analyze(cards);
+      // 以本地识别结果为准；对端枚举仅作兜底
+      state.last = {
+        cards: cards,
+        type: analyzed ? analyzed.type : p.ty,
+        main: analyzed ? analyzed.main : p.m,
+        len: analyzed ? analyzed.len : 0,
+        bySelf: false
+      };
       state.peerCount = Math.max(0, state.peerCount - cards.length);
-      state.last = { cards: cards, type: p.ty, main: p.m, bySelf: false };
       state.turn = 'self';
       if (state.peerCount === 0) finishGame(true);
       render();
@@ -373,7 +425,6 @@
 
   // ---------- 本地 AI 陪练 ----------
   function aiFindBeat(myHand, last) {
-    // 按点数从小到大找一手可压的牌
     var groups = {};
     myHand.forEach(function (c) {
       var r = rankOf(c);
@@ -383,33 +434,42 @@
 
     if (!last) {
       // 自由出：出最小单张
-      if (ranks.length) return [groups[ranks[0]][0]];
-      return null;
+      return ranks.length ? [groups[ranks[0]][0]] : null;
     }
 
-    // 炸弹优先在最后处理
     var i, g;
+    // 同类压牌（单张 / 对子 / 三张 / 三带一 / 三带二）
     for (i = 0; i < ranks.length; i++) {
       g = groups[ranks[i]];
-      if (g.length === 3 && last.type !== 'bomb') {
-        var extra = null;
+      var r = ranks[i];
+      if (r <= last.main) continue;
+      if (last.type === 'single' && g.length >= 1) return [g[0]];
+      if (last.type === 'pair' && g.length >= 2) return g.slice(0, 2);
+      if (last.type === 'triple' && g.length >= 3) return g.slice(0, 3);
+      if (last.type === 'triple1' && g.length === 3) {
+        var ex = null;
         for (var ri = 0; ri < ranks.length; ri++) {
-          if (ranks[ri] !== ranks[i] && groups[ranks[ri]].length) { extra = groups[ranks[ri]][0]; break; }
+          if (ranks[ri] !== r && groups[ranks[ri]].length) { ex = groups[ranks[ri]][0]; break; }
         }
-        if (extra && ranks[i] > last.main) return g.concat(extra);
+        if (ex) return g.concat(ex);
+      }
+      if (last.type === 'triple2' && g.length === 3) {
+        var pair = null;
+        for (var pj = 0; pj < ranks.length; pj++) {
+          if (ranks[pj] !== r && groups[ranks[pj]].length >= 2) { pair = groups[ranks[pj]].slice(0, 2); break; }
+        }
+        if (pair) return g.concat(pair);
+        var singles = ranks.filter(function (x) { return x !== r; }).slice(0, 2).map(function (x) { return groups[x][0]; });
+        if (singles.length === 2) return g.concat(singles);
       }
     }
-    // 对子 / 三张 / 单张
+    // 炸弹压场：上家是炸弹需更大炸弹，否则任意炸弹
     for (i = 0; i < ranks.length; i++) {
       g = groups[ranks[i]];
-      if (last.type === 'pair' && g.length >= 2 && ranks[i] > last.main) return g.slice(0, 2);
-      if (last.type === 'single' && g.length >= 1 && ranks[i] > last.main) return [g[0]];
-      if (last.type === 'triple' && g.length >= 3 && ranks[i] > last.main) return g.slice(0, 3);
-    }
-    // 炸弹压场
-    for (i = 0; i < ranks.length; i++) {
-      g = groups[ranks[i]];
-      if (g.length === 4) return g.slice();
+      if (g.length === 4) {
+        if (last.type === 'bomb') { if (ranks[i] > last.main) return g.slice(); }
+        else return g.slice();
+      }
     }
     return null;
   }
@@ -431,7 +491,7 @@
       state.peerHand = left;
       state.peerCount = left.length;
       var ai = analyze(play);
-      state.last = { cards: play, type: ai.type, main: ai.main, bySelf: false };
+      state.last = { cards: play, type: ai.type, main: ai.main, len: ai.len, bySelf: false };
       state.turn = 'self';
       if (state.peerHand.length === 0) finishGame(false);
       render();

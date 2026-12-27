@@ -123,6 +123,15 @@ html, body {
 
 .table-hint { color: var(--ink-soft); font-size: 12px; }
 
+.table-type {
+  width: 100%;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--amber);
+}
+
 .table-tip { margin: 0; font-size: 11px; color: var(--ink-soft); text-align: center; }
 
 .emote-row { display: flex; gap: 8px; justify-content: center; }
